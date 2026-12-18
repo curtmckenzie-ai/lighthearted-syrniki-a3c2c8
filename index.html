@@ -40,7 +40,26 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function geocode(q){let u='https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q+', UK');let r=await fetch(u,{headers:{'Accept-Language':'en-GB'}});if(!r.ok)throw Error('Location lookup failed for '+q);let a=await r.json();if(!a.length)throw Error('Could not find location: '+q);return [+a[0].lon,+a[0].lat]}
 async function route(a,b){let u=`https://router.project-osrm.org/route/v1/driving/${a[0]},${a[1]};${b[0]},${b[1]}?overview=full&geometries=geojson&steps=false`;let r=await fetch(u);if(!r.ok)throw Error('Route service unavailable');let j=await r.json();if(j.code!=='Ok'||!j.routes?.length)throw Error('No driving route found');return {coords:j.routes[0].geometry.coordinates,miles:j.routes[0].distance/1609.344}}
 function hav(a,b){let R=3958.8,p=Math.PI/180,d1=(b[1]-a[1])*p,d2=(b[0]-a[0])*p,x=Math.sin(d1/2)**2+Math.cos(a[1]*p)*Math.cos(b[1]*p)*Math.sin(d2/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
-function nearestOnRoute(pt,coords){let best=1e9,pos=0,walk=0;for(let i=1;i<coords.length;i++){let a=coords[i-1],b=coords[i],seg=hav(a,b),n= Math.max(1,Math.ceil(seg/.4));for(let k=0;k<=n;k++){let t=k/n,p=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],d=hav(pt,p);if(d<best){best=d;pos=walk+seg*t}}walk+=seg}return {distance:best,along:pos}}
+// Find the closest point on every route segment (not sampled points).
+// A local equirectangular projection gives a precise segment projection at UK route scales.
+function nearestOnRoute(pt,coords){
+  let best=Infinity,pos=0,walk=0;
+  for(let i=1;i<coords.length;i++){
+    const a=coords[i-1],b=coords[i],seg=hav(a,b);
+    const lat0=((a[1]+b[1]+pt[1])/3)*Math.PI/180;
+    const scaleX=69.093*Math.cos(lat0),scaleY=69.093;
+    const ax=a[0]*scaleX, ay=a[1]*scaleY;
+    const bx=b[0]*scaleX, by=b[1]*scaleY;
+    const px=pt[0]*scaleX, py=pt[1]*scaleY;
+    const dx=bx-ax,dy=by-ay,den=dx*dx+dy*dy;
+    const t=den===0?0:Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/den));
+    const closest=[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+    const d=hav(pt,closest);
+    if(d<best){best=d;pos=walk+seg*t}
+    walk+=seg;
+  }
+  return {distance:best,along:pos};
+}
 async function getStations(coords){
   // Cheapest Fuel publishes a free, keyless, CORS-enabled API. It returns
   // stations with explicit lat/lon, pence-per-litre prices and per-fuel timestamps.
